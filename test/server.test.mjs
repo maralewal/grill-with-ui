@@ -1,4 +1,4 @@
-// Tests for server.mjs: session creation, serve (page/state/send), wait, url, sessions, pending, patch.
+// Tests for server.ts: session creation, serve (page/state/send), wait, url, sessions, pending, patch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync, execFileSync } from "node:child_process";
@@ -10,7 +10,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SERVER = join(here, "..", "server.mjs");
+const SERVER = join(here, "..", "server.ts");
 const home = mkdtempSync(join(tmpdir(), "grill-home-"));
 const env = { ...process.env, GRILL_HOME: home };
 const tmp = (p) => mkdtempSync(join(tmpdir(), p));
@@ -1075,7 +1075,7 @@ test("cli: an unknown subcommand prints usage and exits 2, including inherited n
     const r = spawnSync(process.execPath, [SERVER, name], { encoding: "utf8", env });
     assert.equal(r.status, 2, `${name} must exit 2`);
     assert.equal(r.stdout, "", `${name} must print nothing on stdout`);
-    assert.match(r.stderr, /^grill: usage: server\.mjs [^\n]+\n$/, `${name} must print one usage line`);
+    assert.match(r.stderr, /^grill: usage: server\.ts [^\n]+\n$/, `${name} must print one usage line`);
   }
 });
 

@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const { chromium } = await import(process.env.PLAYWRIGHT_PKG || "@playwright/test");
 const evidence = process.env.GRILL_EVIDENCE_DIR;
 if (evidence) mkdirSync(evidence, { recursive: true });
-const server = join(dirname(fileURLToPath(import.meta.url)), "..", "server.mjs");
+const server = join(dirname(fileURLToPath(import.meta.url)), "..", "server.ts");
 const env = { ...process.env, GRILL_HOME: mkdtempSync(join(tmpdir(), "grill-manual-visual-")) };
 const { session } = JSON.parse(execFileSync(process.execPath, [server, "new", "--topic", "Manual visuals"], { env, encoding: "utf8" }));
 const stateFile = join(session, "state.json");

@@ -10,17 +10,15 @@ permissions:
 
 jobs:
   unit:
-    name: unit (node ${{ matrix.node }})
+    name: unit (node 26)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
-      - run: node --check server.mjs
-      - run: node --check markdown.mjs
-      - run: node --test test/*.test.mjs
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test

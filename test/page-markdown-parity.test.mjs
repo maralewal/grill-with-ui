@@ -1,4 +1,4 @@
-// The renderer in page.html is an inline copy of markdown.mjs.
+// The renderer in page.html is an inline copy of src/markdown.ts.
 // This test pulls the inline copy out of page.html and runs the same
 // cases against both, so the two cannot drift silently.
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { md as libMd, esc as libEsc } from "../markdown.mjs";
+import { md as libMd, esc as libEsc } from "../src/markdown.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pageHtml = fs.readFileSync(path.join(here, "..", "page.html"), "utf8");
@@ -67,13 +67,13 @@ const cases = [
   "<b>hi</b> `a<b`",
 ];
 
-test("page.html inline md matches markdown.mjs", () => {
+test("page.html inline md matches src/markdown.ts", () => {
   for (const input of cases) {
     assert.equal(pageMd(input), libMd(input), `drift on ${JSON.stringify(input)}`);
   }
 });
 
-test("page.html esc matches markdown.mjs esc", () => {
+test("page.html esc matches src/markdown.ts esc", () => {
   for (const input of [`<a href="x" title='y'>&amp;</a>`, "", null, undefined, 42]) {
     assert.equal(pageEsc(input), libEsc(input), `esc drift on ${JSON.stringify(input)}`);
   }

@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_PKG || "@playwright/test");
-const server = join(dirname(fileURLToPath(import.meta.url)), "..", "server.mjs");
+const server = join(dirname(fileURLToPath(import.meta.url)), "..", "server.ts");
 const scratch = mkdtempSync(join(tmpdir(), "grill-listener-"));
 const env = { ...process.env, GRILL_HOME: join(scratch, "home") };
 const evidence = process.env.GRILL_EVIDENCE_DIR;
