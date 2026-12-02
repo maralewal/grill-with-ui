@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { listenerOf, stdoutIsRead } from "./listen.ts";
-import { HOME, lastSeq, mustSession } from "./session.ts";
+import { HOME, dirsOf, lastSeq, listSessions, mustSession, refOf } from "./session.ts";
 import { type Args, die, flagValue, oneLine, print, sleep, writeJson } from "./util.ts";
 
 // The entry script (server.ts), for re-spawning it detached, and the page beside it.
@@ -205,12 +205,24 @@ export function cmdServe(o: Args): void | Promise<void> {
       // server's origin and with it /state, /events or a same-origin /send.
       return send(res, 200, fs.readFileSync(visual), "text/html; charset=utf-8", { "content-security-policy": "sandbox allow-scripts" });
     }
+    // The archive: this project's other sessions, read-only. An id is served only when the listing knows it.
+    if (req.method === "GET" && pathname === "/sessions") {
+      return json(res, 200, listSessions(dirsOf(session)).map(({ session: dir, ...row }) => ({ ...row, current: dir === session })));
+    }
+    const archived = req.method === "GET" ? /^\/sessions\/([^/]+)\/(state|visual)$/.exec(pathname) : null;
+    if (archived) {
+      let id = ""; try { id = decodeURIComponent(archived[1]!); } catch { /* malformed: no such id */ }
+      const file = path.join(listSessions(dirsOf(session)).find((r) => r.id === id)?.session ?? "", archived[2] === "state" ? "state.json" : "visual.html");
+      if (!id || !path.isAbsolute(file) || !fs.existsSync(file)) return json(res, 404, { error: "no such session" });
+      return archived[2] === "state" ? send(res, 200, fs.readFileSync(file), "application/json")
+        : send(res, 200, fs.readFileSync(file), "text/html; charset=utf-8", { "content-security-policy": "sandbox allow-scripts" });
+    }
     if (req.method === "POST" && pathname === "/send") {
       if (!originOk(req, u)) return json(res, 403, { error: "cross-origin request rejected" });
       let parsed;
       try { parsed = JSON.parse(await readBody(req)); } catch (e) { return e === TOO_LARGE ? tooLarge(req, res) : json(res, 400, { error: "body must be JSON" }); }
       if (!parsed || !Array.isArray(parsed.actions) || parsed.actions.length === 0) return json(res, 400, { error: "actions must be a non-empty array" });
-      const line = JSON.stringify({ type: "send", seq: ++seq, at: new Date().toISOString(), session, actions: parsed.actions });
+      const line = JSON.stringify({ type: "send", seq: ++seq, at: new Date().toISOString(), session: refOf(session), actions: parsed.actions });
       fs.appendFileSync(events, line + "\n");
       process.stdout.write(line + "\n"); // this is what wakes the agent
       return json(res, 200, { ok: true, seq });

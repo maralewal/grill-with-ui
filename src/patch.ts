@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import tty from "node:tty";
+import { writeLog } from "./log.ts";
 import { handledOf, isOpen, mustSession } from "./session.ts";
 import type { State } from "./types.ts";
 import { type Args, type Obj, die, errText, flagValue, isObj, oneLine, print, writeJson } from "./util.ts";
@@ -24,6 +25,7 @@ const clean = (v: any): any => (Array.isArray(v) ? v.map(clean)
   : isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null).map(([k, x]) => [k, clean(x)])) : v);
 const newQuestionDefaults = () => ({ status: "open", deps: [], options: [], thread: [], durable: false, updated: false });
 const THREAD = ["thread"];
+const FINISHED_KEYS = ["finished", "visual", "agent"];
 const VISUAL_APPENDS = ["thread", "queued"];
 
 // Agents do not reliably know the current time, so the server stamps every time the patch
@@ -143,6 +145,12 @@ export function cmdPatch(o: Args): void {
   if (!fs.existsSync(file)) die(`no state.json in ${session}; \`new\` creates it`);
   let state: Obj;
   try { state = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { die(`state.json in ${session} is not valid JSON, so it was not patched: ${errText(e)}`); }
+  // A finished session is a record others may have read: only Finish's own bookkeeping still lands.
+  const frozen = isObj(state.finished) && isObj(p) ? Object.keys(p).filter((k) => !FINISHED_KEYS.includes(k) || (k === "finished" && p[k] === null)) : [];
+  if (frozen.length) {
+    const id = path.basename(session);
+    die(`patch rejected (state.json unchanged): session ${id} is finished and is never rewritten (the patch changes ${frozen.join(", ")}); reopen a question in a new session: new --supersedes ${id} --questions <q>`);
+  }
   let next: Obj;
   try { next = applyPatch(state, p, new Date().toISOString()); validateState(next); validateAxesChange(state, next); } catch (e) {
     // Every failure owes the caller one line, never a stack trace: an error the merge never
@@ -152,6 +160,7 @@ export function cmdPatch(o: Args): void {
   }
   let bytes: number;
   try { bytes = writeJson(file, next); } catch (e) { die(`could not write state.json: ${errText(e)}`, 1); }
+  try { writeLog(session, next as State); } catch (e) { die(`state.json was written, but log.md could not be: ${errText(e)}`, 1); }
   // One short line, never the state itself: keeping the state out of the agent's context is the point.
   const valid = next as State;
   print({ ok: true, questions: valid.questions.length, open: valid.questions.filter(isOpen).length, handled: handledOf(valid), bytes });

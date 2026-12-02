@@ -31,7 +31,8 @@ async function startServe(session, extra = []) {
   const stop = () => new Promise((res) => { if (child.exitCode !== null) return res(); child.on("exit", res); child.kill(); });
   return { child, ready, out, stop };
 }
-const newSession = (cwd, topic = "Fonts") => JSON.parse(run(["new", "--topic", topic], { cwd }));
+// --private: these tests cover sessions under GRILL_HOME; test/sessions.test.mjs covers the in-repo default.
+const newSession = (cwd, topic = "Fonts") => JSON.parse(run(["new", "--private", "--topic", topic], { cwd }));
 
 test("new: outside git the key comes from the cwd; state.json skeleton is written", () => {
   const cwd = tmp("grill-nogit-");
@@ -499,8 +500,8 @@ test("sessions: lists this project's sessions newest first, unfinished by defaul
 
   const lines = run(["sessions"], { cwd }).split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => l.session), [b.session, a.session]);
-  assert.deepEqual(lines[0], { session: b.session, id: b.id, topic: "Second topic", intent: "", doc: "", created: sb.created, finished: null, open: 2, answered: 1, handled: 2, lastSeq: 3 });
-  assert.deepEqual(lines[1], { session: a.session, id: a.id, topic: "First topic", intent: "", doc: "", created: stateOf(a.session).created, finished: null, open: 0, answered: 0, handled: 0, lastSeq: 0 });
+  assert.deepEqual(lines[0], { session: b.session, id: b.id, where: "private", topic: "Second topic", intent: "", doc: "", mode: "grill", created: sb.created, finished: null, open: 2, answered: 1, handled: 2, lastSeq: 3 });
+  assert.deepEqual(lines[1], { session: a.session, id: a.id, where: "private", topic: "First topic", intent: "", doc: "", mode: "grill", created: stateOf(a.session).created, finished: null, open: 0, answered: 0, handled: 0, lastSeq: 0 });
   const all = run(["sessions", "--all"], { cwd }).split("\n").map((l) => JSON.parse(l));
   assert.deepEqual(all.map((l) => l.session), [c.session, b.session, a.session]);
   assert.deepEqual(all[0].finished, { doc: "docs/x.md", at: "y" });
@@ -548,7 +549,7 @@ const T0 = "2026-09-01T10:00:00.000Z";
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 const stateOf = (session) => JSON.parse(readFileSync(join(session, "state.json"), "utf8"));
 const rawState = (session) => readFileSync(join(session, "state.json"), "utf8");
-const leftovers = (session) => readdirSync(session).filter((f) => !["state.json", "events.jsonl", "server.json"].includes(f));
+const leftovers = (session) => readdirSync(session).filter((f) => !["state.json", "events.jsonl", "server.json", "log.md"].includes(f));
 const qn = (id, round, extra = {}) => ({
   id, round, deps: [], title: `Title ${id}`, body: `Body ${id}`,
   options: [{ k: "A", text: "Alpha" }, { k: "B", text: "Beta" }], rec: { option: "A", why: "Alpha is simpler." },
@@ -724,6 +725,9 @@ test("patch: the server stamps the times the agent leaves out; an explicit time 
   stampedBetween(st.finished.at, t1, t2, "finished.at");
   assert.equal(st.finished.doc, "docs/x-design.md");
 
+  // A finished session is frozen for everything but Finish's own bookkeeping, so the test reopens it by hand.
+  const unfinish = () => { const s = stateOf(session); delete s.finished; writeFileSync(join(session, "state.json"), JSON.stringify(s)); };
+  unfinish();
   // Given: every explicit time is kept as written.
   const at = (m) => `2026-09-01T12:0${m}:00.000Z`;
   applied(session, {
@@ -740,6 +744,7 @@ test("patch: the server stamps the times the agent leaves out; an explicit time 
   assert.equal(st.finished.at, at(5));
 
   // Not asked for: no status, an unchanged version, no drawing, no explore → nothing restamped.
+  unfinish();
   const before = stateOf(session);
   applied(session, { agent: { handled: 5 }, visual: { version: 3, stale: true }, questions: [{ id: "q2", status: "deferred" }] });
   st = stateOf(session);

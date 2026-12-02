@@ -3,6 +3,8 @@ export interface Message { who: "user" | "agent"; text: string; at?: string }
 export interface Option { k: string; text?: string; ratings?: Record<string, string> }
 export interface Rec { option?: string; options?: string[]; text?: string; why?: string }
 export interface Answer { kind: "accept" | "option" | "text"; option?: string; options?: string[]; text?: string; why?: string }
+/** The answer a superseding session replaces: the old session id, its question id and what was answered there. */
+export interface Previous { session: string; q: string; answer?: Answer }
 export interface ExploreRow { option?: string; pros?: string[]; cons?: string[] }
 export type Status = "open" | "answered" | "deferred" | "reopened";
 
@@ -23,11 +25,18 @@ export interface Question {
   updated?: boolean;
   level?: string;
   levelReason?: string;
+  source?: string;
+  adr?: string;
+  previous?: Previous;
 }
 
 export interface Term { term: string; def?: string; avoid?: string[] }
 
 export interface State {
+  id?: string;
+  mode?: "grill" | "docs";
+  source?: { path: string; sha256: string };
+  supersedes?: { session: string; questions: string[] };
   topic?: string;
   intent?: string;
   doc?: string;

@@ -29,7 +29,10 @@ export function validateState(s: Obj): void {
     list.forEach((m: any, i: number) => need(isObj(m) && (m.who === "user" || m.who === "agent") && str(m.text) && (m.at === undefined || str(m.at)),
       `${where}[${i}] must be {"who":"user"|"agent","text":"…","at":"ISO"}`));
   };
-  for (const k of ["topic", "intent", "doc", "project", "created", "note"]) check(s, k, str, `${k} must be a string`);
+  for (const k of ["id", "topic", "intent", "doc", "project", "created", "note"]) check(s, k, str, `${k} must be a string`);
+  check(s, "mode", (v) => v === "grill" || v === "docs", 'mode must be "grill" or "docs"');
+  check(s, "source", (v) => isObj(v) && str(v.path) && str(v.sha256), 'source must be {"path","sha256"}');
+  check(s, "supersedes", (v) => isObj(v) && str(v.session) && strs(v.questions), 'supersedes must be {"session","questions":[…]}');
   if ("finished" in s) {
     need(isObj(s.finished), 'finished must be an object ({"doc","visual","at"})');
     texts(s.finished, ["doc", "visual", "at"], "finished");
@@ -92,7 +95,7 @@ export function validateState(s: Obj): void {
     });
     if ("answer" in q) {
       need(isObj(q.answer) && ANSWER_KINDS.includes(q.answer.kind), `${w}.answer.kind must be one of ${ANSWER_KINDS.join("|")}`);
-      texts(q.answer, ["option", "text"], `${w}.answer`);
+      texts(q.answer, ["option", "text", "why"], `${w}.answer`);
       check(q.answer, "options", strs, `${w}.answer.options must be an array of option letters`);
     }
     if ("explore" in q) {
@@ -106,6 +109,8 @@ export function validateState(s: Obj): void {
         for (const k of ["pros", "cons"]) check(r, k, strs, `${where}.${k} must be an array of strings`);
       });
     }
+    texts(q, ["source", "adr"], w);
+    check(q, "previous", (v) => isObj(v) && str(v.session) && str(v.q), `${w}.previous must be {"session","q","answer"}`);
     for (const k of ["durable", "updated"]) check(q, k, bool, `${w}.${k} must be true or false`);
     if ("thread" in q) messages(q.thread, `${w}.thread`);
   });
