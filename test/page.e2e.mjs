@@ -210,8 +210,7 @@ try {
 
   // defer on q4 (free-text question, no options)
   await page.locator(".item", { hasText: "Q4" }).click();
-  check("free-text question has no option list", await page.locator(".opt").count() === 0);
-  check("free-text question shows suggested text", (await page.locator(".why").textContent()).includes("Suggested."));
+  check("free-text question shows its recommendation as the one box to accept", await page.locator(".opt").count() === 1 && await page.locator(".opt.rec[data-accept]").count() === 1);
   await page.locator("#defer").click();
   check("send label counts 3", (await page.locator("#send").textContent()) === "Send 3 to Agent");
 

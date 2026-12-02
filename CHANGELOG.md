@@ -29,3 +29,7 @@ All notable changes to this fork are documented here, following
   supersedes (`new --supersedes <id> --questions <q>`).
 - A session can start from an existing document (`new --from <path>`).
 - `new --mode docs` marks a session that also writes the glossary and ADRs.
+- The page has an **Archive** view: the project's earlier sessions, read-only, with their
+  questions, answers and discussions. **Reopen in a new session** on an answered question of
+  a finished session asks the agent for a session that supersedes it.
+- A recommendation given as free text is one box to click, like a recommended option.
