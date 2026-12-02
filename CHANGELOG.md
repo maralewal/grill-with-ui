@@ -8,6 +8,13 @@ All notable changes to this fork are documented here, following
 
 ### Changed
 
+- The interview is now run by Matt Pocock's `grilling` skill (with `domain-modeling` in docs
+  mode, which writes the glossary and ADRs); grill-with-ui is the page and the session store.
+  Both skills must be installed.
+- Finish locks the session and no longer writes a design doc: `log.md` holds every decision.
+- The skill prints the page's address and no longer starts a browser.
+- New questions carry no importance level, rating chips or multi-select; the page still shows
+  them in older sessions.
 - The command line is now `node server.ts <command>` and needs Node 26 or newer. Node runs the
   TypeScript files directly; there is still no build step and no runtime dependency.
 - `patch` refuses to change a finished session, apart from the visual and finish details that

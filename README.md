@@ -1,251 +1,170 @@
 # grill-with-ui
 
-A skill for coding agents that moves a "grilling" design interview out of the terminal and
-onto a local browser page. The agent asks its questions as cards, each with lettered options
-and a highlighted recommendation. You answer them in any order, defer or reopen them, discuss
-any single one in its own thread without losing the rest of the session, and press one
-button, **Send to Agent**, to ship everything you staged as a single turn. At the end the
-agent writes an exhaustive design doc for the topic.
+A skill for coding agents that moves a "grilling" interview out of the chat and onto a local
+browser page. The interview itself is Matt Pocock's
+[`grilling`](https://github.com/mattpocock/skills) skill; this skill is the page it runs on
+and the place its sessions are kept.
 
-![A grill in progress: the recommended option accepted on one question, a question asked in
-another one's discussion thread, both shipped with one Send, the agent's reply and next round
-of questions arriving, a pros and cons table from Explore deeper, a prototype of the design
-from Visualize, and that prototype redrawn after one note of feedback](docs/demo.gif)
+Each round of questions appears as cards, every card with the agent's recommendation as one
+box to click. You answer in any order, in your own words if you prefer, discuss any single
+question in its own thread, and press one button, **Send to Agent**, to ship everything you
+staged as a single turn. Every session is saved in your project with a readable record of each
+decision, and earlier sessions can be read again on the page.
 
-Above: a recommendation accepted on Q3 and a question asked on Q4 go to the agent as one Send,
-and its reply opens the next round. Then one click on **Explore deeper** lays out the pros and
-cons of Q6's options, **Visualize** draws the design so far as a prototype, and one note in its
-feedback thread redraws it as v2 with the change asked for. Recorded against a real session by
-[`design/record-demo.mjs`](design/record-demo.mjs).
+This is a fork of [jasonku09/grill-with-ui](https://github.com/jasonku09/grill-with-ui) (MIT),
+which built the page, the server and the way the agent is woken. The fork hands the
+interview method to the Pocock skills and adds session ids, storage in the project, the
+decision log, the archive and superseding. See [CHANGELOG.md](CHANGELOG.md).
 
-Under the hood it is small on purpose: one Node script and one HTML file, no dependencies,
-no build step. The agent owns `state.json` and changes it only through
-`node server.mjs patch`, sending just what changed as a small JSON patch that the script
-merges, validates, and writes atomically; a whole-file rewrite would put the entire state
-(60 KB by the end of a long grill) into the agent's context on every turn. The page appends
-one line per Send to `events.jsonl`; the server that serves the page is also the process
-whose output a persistent Monitor delivers to the agent. In wait mode the agent must keep
-its foreground listener active; a page server alone cannot wake an ended agent turn.
-Submissions made while the agent is not listening remain queued for resume.
+It stays small on purpose: one entry script with a handful of modules and one HTML file, no
+runtime dependency, no build step. Node runs the TypeScript files directly.
+
+## Requirements
+
+- **Node 26 or newer.**
+- **The Pocock skills** `grilling` and, for docs mode, `domain-modeling`, installed for your
+  agent from [mattpocock/skills](https://github.com/mattpocock/skills). Without them the skill
+  says what is missing and stops.
+- **A shell tool.** Claude Code is woken per Send by its persistent Monitor tool. Agents
+  without one use [wait mode](wait-mode.md).
+- **Optionally a subagent tool**, for Visualize; without one the agent draws inline.
 
 ## Install
 
-The skill is a plain [Agent Skills](https://agentskills.io) folder (`SKILL.md` plus one
-script and one page), so it installs the same way everywhere: put this folder where your
-agent looks for skills, under the name `grill-with-ui`. A symlink keeps `git pull` as the
-update path; copying the folder works too. Node 20 or newer is the only requirement.
+The skill is a plain [Agent Skills](https://agentskills.io) folder. Put this folder where your
+agent looks for skills, under the name `grill-with-ui`; a symlink keeps `git pull` as the
+update path.
 
 ```sh
-git clone https://github.com/jasonku09/grill-with-ui ~/Projects/grill-with-ui
-ln -s ~/Projects/grill-with-ui ~/.claude/skills/grill-with-ui   # Claude Code (Cursor reads it too)
+git clone https://github.com/maralewal/grill-with-ui ~/Projects/grill-with-ui
+ln -s ~/Projects/grill-with-ui ~/.claude/skills/grill-with-ui   # Claude Code
 ln -s ~/Projects/grill-with-ui ~/.agents/skills/grill-with-ui   # Codex, Gemini CLI, Cursor, Copilot
 ```
 
-Where each agent looks, and how to start a grill once it is there:
-
-| Agent | User-level folder | Project-level folder | Start a grill |
-|---|---|---|---|
-| Claude Code | `~/.claude/skills/` | `.claude/skills/` | `/grill-with-ui <topic>` |
-| Codex (CLI, IDE) | `~/.agents/skills/` | `.agents/skills/` | `$grill-with-ui <topic>` |
-| Gemini CLI | `~/.gemini/skills/` or `~/.agents/skills/` | `.gemini/skills/` or `.agents/skills/` | say "grill with ui: <topic>"; accept the activation prompt |
-| Cursor | `~/.cursor/skills/` or `~/.agents/skills/` (also `~/.claude/skills/`) | `.cursor/skills/` or `.agents/skills/` | `/grill-with-ui <topic>` in Agent chat |
-| GitHub Copilot (CLI, VS Code, JetBrains) | `~/.copilot/skills/` or `~/.agents/skills/` | `.github/skills/`, `.claude/skills/`, or `.agents/skills/` | say "grill with ui: <topic>" |
-| Any other agent that reads `SKILL.md` | its skills folder | | say "grill with ui: <topic>" |
-
-Paths are from each product's documentation as of September 2026; `/skills` (Codex,
-Gemini CLI) or the agent's skill picker will show whether the install landed. The skill's
-description names the phrase "grill with ui", so plain language works on every agent.
-
-What the agent needs at run time:
-
-- **A shell tool and Node 20+.** Claude Code is woken per Send by its persistent Monitor
-  tool. Agents without one use **wait mode**: `serve --detach` starts the page server,
-  and a foreground `wait` loop receives sends. Follow [Wait mode](SKILL.md#wait-mode-agents-without-a-monitor-tool)
-  for startup, harness fallback, and turn-boundary requirements.
-- **Optionally a subagent tool**, for Visualize. See [Use](#use) for the drawing modes;
-  without a subagent tool, the agent draws inline.
-
 ## Use
 
-In any project:
-
 ```
-/grill-with-ui <topic you want grilled>
-```
-
-The agent opens the page in your browser and prints its URL too, in case no browser
-could be opened (a headless or remote machine). Answer by clicking an option (the recommended one is
-outlined) or writing free text. A card marked "Pick one or more" takes any number of
-options, and each click toggles one. Start a discussion in the right-hand panel; use **Defer** and **Reopen** on a card when
-you want to. Staged actions and typed drafts survive a reload. **Send N to Agent** (⌘↩)
-ships staged actions together with text left in any question's discussion or the visual
-feedback box, including questions you navigated away from. These notes count toward the
-Send total and can enable Send on their own; sending clears their boxes. A free-text answer
-is sent only once staged (**Stage text**, or ⌘↩ in its box): until then it stays in its box,
-does not count toward Send, and the footer names the question in a warning. If sending fails, carried notes remain
-staged and removable. **Explore deeper** next to a question's title goes to
-the agent the moment you click it, and the pros and cons table for that question's options
-appears in the discussion panel when the agent is done. The agent answers
-threads, writes the tables, records your answers, and adds the next round of questions to
-the page.
-
-New questions say how much attention they deserve: an **importance level** (Skim, Check, Decide
-carefully, or Your call) with a one-line reason; **Levels** in the header explains them. The
-question list puts Decide carefully and Your call first within each round and labels only
-those two. Under each option a row of chips rates it on user experience, technical
-correctness, risk, and cost (green good, yellow mixed, red poor), so the trade-offs read at
-a glance; the agent swaps in its own axes at the start only when those clearly do not fit
-the topic. Unrated axes and axes that do not apply show no chip. A Your-call question is
-taste, so it shows the agent's **My lean** and no chips. Older questions without a level
-show no pill; **Levels** is hidden when no question has a level. Rounds without levels
-keep their original order; otherwise, unlevelled questions sort with Check, ties use
-natural question-id order, and the default open-question selection follows that order.
-
-**Visualize** in the header asks the agent for one picture of the design so far: an
-interactive HTML prototype when the topic is a UI, an architecture or flow diagram
-otherwise. When the topic is a change to an existing app, the prototype is drawn inside the
-real page it changes, with the app's own look. It appears in place of the question list and
-card, with its own feedback thread on the right. Undecided parts are drawn from the
-recommendations and marked "assumed"; feedback you add there ships with your next Send and
-redraws it; a note that contradicts an answered question reopens that question rather than
-silently changing your answer. Ordinary answers and question discussions do not regenerate
-the visual or delay the next round. When decisions change what it shows, it is marked
-**Out of date**; click **Regenerate** to include the latest decisions. Each requested redraw
-has a version number and a one-line change note. **Use subagent** is checked by default:
-the agent briefs a subagent so hundreds of lines of markup stay out of the interview's
-context. The draw runs in the background, so Send keeps working and the interview goes
-on while it is drawn; the header says
-Visualizing… (or the strip says regenerating…) until the new version lands. Once the
-grilling is done, untick **Use subagent** beside Visualize: the agent then draws inline in
-its own turn, which is faster, at the cost of the markup landing in its context and Send
-waiting until the draw is done. The choice is remembered per grill across reloads and
-is read when the request is sent, including for staged feedback. It applies to Visualize,
-Regenerate, feedback, and Finish reconciliation when a visual exists.
-The checkbox hides when the grill is finished. Finish reconciles and copies the final
-visual next to the design doc as
-`docs/<topic>-visual.html`.
-
-**Finish grill** sends at once (after an inline confirm), including the same pending items
-as Send; the agent writes the design doc to the path shown in the header (default
-`docs/<topic>-design.md` in your project) and stops.
-
-To pick up an unfinished grill, in the same project:
-
-```
-/grill-with-ui resume
+/grill-with-ui <topic>                 grill a plan, a decision or an idea
+/grill-with-ui docs <topic>            the same, and write the glossary and ADRs as you go
+/grill-with-ui <topic> from docs/spec.md   take the questions from an existing document
+/grill-with-ui resume [id]             continue an unfinished session
+/grill-with-ui reopen <id> <q>         reopen a decision of a finished session in a new one
 ```
 
-If the agent crashed or was closed, sends you made in the meantime are replayed on resume,
-and the page tab you still have open reconnects on its own. Resume does not open a second
-tab; if you closed yours, open the URL the agent prints.
+The agent prints the page's address, `http://127.0.0.1:<port>/`; open it in your browser. It
+does not start a browser itself. Under WSL the address works from the Windows browser.
 
-An unfinished, reachable page shows **No agent is listening · sends will queue until it
-resumes** with a hollow amber dot when listener information confirms inactivity and the
-agent is not marked as working. A send then reads **Sent #N · queued until an agent listens**.
-The warning is hidden when listener information is unavailable; its absence alone does not
-guarantee that an agent is listening.
+On the page:
 
-## Files
+- **Answer** by clicking the recommendation (that is "yes"), another option when the question
+  offers some, or by writing your own answer and pressing **Stage text**. Staged answers and
+  typed drafts survive a reload.
+- **Discuss** a question in the panel on the right; the agent replies there on the next send.
+- **Defer** and **Reopen** a question from its card.
+- **Send N to Agent** (⌘↩) ships everything staged as one turn. The agent records the answers,
+  replies in the threads and adds the next round.
+- **Explore deeper** asks at once for a pros and cons table of a question's options.
+- **Visualize** asks for one picture of the design so far: a prototype when the topic is a
+  user interface, a diagram otherwise. It is redrawn only when you ask (Regenerate, or feedback
+  in its thread) and is marked out of date when later answers change what it shows. **Use
+  subagent** keeps the drawing out of the interview's context; untick it for a faster inline
+  draw.
+- **Terms** lists the vocabulary settled so far.
+- **Archive** lists the project's sessions. Picking one shows it read-only, with every
+  question, answer and discussion.
+- **Finish grill** confirms that you and the agent share an understanding. The session is
+  locked; nothing else is written or built until you say what comes next.
 
-Session state lives outside your repo, so there is nothing to gitignore:
+If no agent is listening (it crashed, or the terminal was closed), the page says so and your
+sends queue; `/grill-with-ui resume` replays them.
+
+### Docs mode
+
+`/grill-with-ui docs <topic>` also runs the Pocock `domain-modeling` skill. It writes
+`GLOSSARY.md` and ADRs (`docs/adr/NNNN-slug.md`) in its own format, at the places that skill
+uses for your repo (see its `docs/agents/domain.md` and `GLOSSARY-MAP.md` conventions). The
+page mirrors the terms in its Terms panel, and an offer to record an ADR arrives as an
+ordinary question card.
+
+### Changing a decision later
+
+A finished session is never rewritten. **Reopen in a new session** on an answered question
+(in the Archive view of a running page), or `/grill-with-ui reopen <id> <q>` in the terminal,
+starts a new session that names the one it supersedes and shows the old answer beside the
+reopened question. The old session then shows where the question was reopened.
+
+## Sessions
+
+Every session has an id made of the date and a short name from the topic, such as
+`2026-12-02-session-storage`, and lives in your project so it is versioned and other agents
+can read it:
 
 ```
-~/.grill-with-ui/
-  ui.json        global UI prefs shared by every grill (theme)
-  sessions/<project-key>/<YYYYMMDD-HHMMSS>/
-    state.json     written only by the agent, through `patch` (questions, recommendations, threads, status)
-    events.jsonl   appended only by the page, one line per Send
-    server.json    url, port and pid of the running server
-    listener.json  heartbeat written by a running `wait`
-    serve.log      server output from `serve --detach`
-    visual.html    the prototype or diagram, served at /visual
+docs/grills/
+  .gitignore       keeps the running server's files out of git
+  2026-12-02-session-storage/
+    log.md         the readable record: every question, options, recommendation, answer, reason, discussion
+    state.json     the same as data; written only by the agent, through `patch`
+    events.jsonl   one line per Send
+    visual.html    the prototype or diagram, when there is one
 ```
 
-`<project-key>` is the git common root of the project with slashes turned into dashes, so
-every worktree of a repo sees the same sessions; outside git it is the working directory.
+`log.md` is rewritten by the server after every change, so it is always current, also for an
+unfinished session. The skill runs no git command: committing the folder is up to you. An
+in-repo session belongs to the checkout and branch it was created in.
 
-In this repo: `server.mjs` (the server and CLI), `page.html` (the page), `SKILL.md` (the
-prompt the agent follows), `test/`, and `design/` + `docs/design.md` (how it was designed).
-`design/record-demo.mjs` re-records the GIF above by driving the real page; it needs
-Playwright and `ffmpeg`.
+For a confidential topic, say so: the agent passes `new --private` and the session is kept
+outside the repo instead, under `~/.grill-with-ui/sessions/<project-key>/<id>/`. In docs mode
+the glossary and ADRs are still written into the repo.
+
+Sessions created by earlier versions (under `~/.grill-with-ui`, named by timestamp) stay where
+they are, appear in the Archive, and can be resumed by their id. `GRILL_HOME` overrides
+`~/.grill-with-ui`; `ui.json` there holds the theme.
 
 ## Server commands
 
 ```
-node server.mjs new      --topic T [--doc P]                  create a session, print its folder
-node server.mjs serve    --session DIR [--port N] [--host ADDR | --lan] [--open | --open-command P] [--detach]
-                                                          serve the page; print one line per Send
-                                                          (--detach: in the background, output in serve.log)
-node server.mjs sessions [--all]                               list this project's sessions
-node server.mjs pending  --session DIR                         print sends past agent.handled
-node server.mjs wait     --session DIR [--after N] [--timeout S]  block until the next send (exit 3 on timeout)
-node server.mjs url      --session DIR [--timeout S] [--all]   print the running server's url (--all adds the LAN URL)
-node server.mjs patch    --session DIR [--file P]              apply a JSON patch (stdin or P) to state.json
+node server.ts new      --topic T [--intent I] [--mode grill|docs] [--slug S] [--from P] [--private]
+                        [--supersedes ID --questions q1,q2]       create a session, print its id and folder
+node server.ts serve    --session ID [--port N] [--detach]         serve the page; print one line per Send
+node server.ts sessions [--all]                                    list this project's sessions
+node server.ts pending  --session ID                               print sends past agent.handled
+node server.ts wait     --session ID [--after N] [--timeout S]     block until the next send (exit 3 on timeout)
+node server.ts url      --session ID [--timeout S]                 print the running server's address
+node server.ts patch    --session ID [--file P]                    apply a JSON patch (stdin or P) to state.json
 ```
 
-Loopback is the default. Pass `--lan` when you answer from a second machine on the
-same network: the server listens on the LAN interface and `url` prints the LAN address
-next to localhost. Without `--lan` no LAN socket opens and no LAN URL prints, so a grill
-never reaches beyond its own machine by accident. LAN mode mints a random per-serve
-token and puts it in the LAN URL (`http://<ip>:<port>/?t=<token>`); every request from a
-non-loopback address needs it, including `/`, `/state`, `/visual`, `/events`, and `/send`,
-while loopback requests work exactly as before. Treat the LAN URL like a password: anyone
-with it can read the session and send to the agent, so share it only with the answering
-machine. The token is fresh on every serve.
+`--session` takes a session id or a folder. `patch` merges by the rules in
+[state-schema.md](state-schema.md), validates the result, writes it atomically and rewrites
+`log.md`; a bad patch exits non-zero and leaves the files untouched.
 
-`--open` opens the live page in a browser once the server is listening. The skill passes it
-when it starts a grill, not on resume (your open tab reconnects) and not with `--lan` (you
-answer from the other machine). It is best effort: without a usable opener a one-line note
-goes to stderr, the server keeps running, and stdout carries the same ready-then-sends
-lines as ever. `--open-command P` runs `P` with the URL as its argument instead of the OS
-opener.
+`serve` listens on 127.0.0.1 only. Every route requires a Host header naming this server's
+own loopback address (`127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`), which keeps a
+web page that points its hostname at your machine (DNS rebinding) from reading the session.
+POSTs with a foreign Origin are refused; bodies over 1 MB get a 413. `/visual` is sent with
+`Content-Security-Policy: sandbox allow-scripts`, so a visual's scripts cannot read the
+session or send to the agent. The archive routes (`/sessions`, `/sessions/<id>/state`) are
+read-only and serve only ids the session listing knows.
 
-`--detach` runs the same server in the background with its output in `serve.log`, prints
-its ready line (with `lanUrl` under `--lan`) once it listens, and exits. Every other flag
-goes to the background server, so `--open` opens the page once, from it. A server already
-running for the session is reported with `"already": true` instead of doubled, and opens
-nothing.
+The original project's opt-in flags are still in the code and unused by the skill: `--lan`
+and `--host` (answer from a second machine, protected by a per-serve token) and `--open`
+(start a browser).
 
-`patch` merges by the rules in `SKILL.md` ("Patching state.json"). A bad patch exits
-non-zero and leaves the file untouched; a good one prints one short summary line, never the
-state.
-
-By default `serve` listens on 127.0.0.1. Every route requires a Host header matching
-`127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` (case-insensitive), or the host of
-a URL the server printed (the LAN URL, or the `--host` address); other values receive 403.
-The IPv6 spelling is accepted as a header, but the server does not listen on `::1`. This
-prevents a web page that points its hostname at your machine (DNS rebinding) from reading
-the session. In LAN mode a request from a non-loopback address that carries a valid token
-may use any Host, so the page also works opened as `http://<name>.local:<port>/?t=<token>`;
-a loopback request never gets that pass. The port is required: avoid `--port 80`, since
-browsers omit that default port from Host and are refused. Local clients such as curl
-remain trusted: POSTs without an Origin header are allowed after the Host check.
-
-`/visual` is sent with `Content-Security-Policy: sandbox allow-scripts`: its scripts run
-with an opaque origin, even when opened in a separate tab. They cannot read the grill's
-session responses or submit an accepted Send. This sandbox does not disable networking;
-the [visual brief](visual-brief.md#the-file) defines the artifact's offline requirements.
-POST bodies over 1 MB on `/send` and `/theme` are refused with 413.
-
-`GRILL_HOME` overrides `~/.grill-with-ui`.
-
-## Tests
+## Development
 
 ```sh
-node --test test/server.test.mjs
-PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs node test/page.e2e.mjs
-PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs node test/manual-visual.e2e.mjs
-PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs node test/subagent-toggle.e2e.mjs
-PLAYWRIGHT_PKG=/path/to/node_modules/@playwright/test/index.mjs node test/listener.e2e.mjs
+pnpm install          # development only: the type checker
+pnpm typecheck
+pnpm test             # node --test, no extra packages
 ```
 
-The page check needs Playwright with Chromium; point `PLAYWRIGHT_PKG` at an existing install
-or run it with `@playwright/test` installed next to the repo. It starts a real server on a
-throwaway session and drives the page end to end (staging, reload, send, working state,
-server restart, finished state).
-The manual-visual check covers explicit regeneration and sandbox isolation both in the
-iframe and in a separate tab. The focused toggle check covers both drawing modes, the
-choice at Send time, and per-grill persistence. The listener check starts a `serve --detach`
-server and a real `wait`, and covers the page's "No agent is listening" status appearing,
-clearing, and returning. Set `GRILL_EVIDENCE_DIR` to save screenshots and send evidence
-from these browser checks.
+`server.ts` is the command line; `src/` holds its modules (`session`, `patch`, `validate`,
+`log`, `serve`, `listen`). `page.html` is the page. `SKILL.md` is the prompt the agent
+follows, with `visualize.md`, `wait-mode.md` and `state-schema.md` read only when needed, and
+`visual-brief.md` for the subagent that draws. `test/*.e2e.mjs` drive the real page and need
+Playwright with Chromium (`PLAYWRIGHT_PKG=/path/to/@playwright/test/index.mjs node test/page.e2e.mjs`).
+`design/` and `docs/design.md` record how the original was designed.
+
+## License
+
+MIT. Copyright of the original work stays with its author; see [LICENSE](LICENSE).
