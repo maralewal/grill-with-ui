@@ -59,7 +59,7 @@
   header.working #progress { display: block; }
   #progress::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--stage); animation: slide 1.4s ease-in-out infinite; }
   @keyframes slide { from { left: -30%; } to { left: 100%; } }
-  #levels-toggle, #terms-toggle, #visualize { font-size: 12px; padding: 4px 10px; }
+  #levels-toggle, #terms-toggle, #archive-toggle, #visualize { font-size: 12px; padding: 4px 10px; }
   #theme-toggle { display: inline-flex; align-items: center; padding: 4px 8px; }
   #theme-toggle svg { display: none; width: 15px; height: 15px; }
   #theme-toggle[data-mode="system"] .i-system, #theme-toggle[data-mode="light"] .i-light, #theme-toggle[data-mode="dark"] .i-dark { display: block; }
@@ -73,8 +73,9 @@
   .info:hover, .info:focus { color: var(--ink); border-color: var(--ink); outline: none; }
   .info::after { content: attr(data-tip); display: none; position: absolute; top: calc(100% + 8px); right: -8px; width: 260px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.08); color: var(--ink-2); font: 12px/1.45 system-ui, sans-serif; font-style: normal; white-space: normal; text-align: left; z-index: 6; }
   .info:hover::after, .info:focus::after { display: block; }
-  #terms { display: none; position: absolute; right: 24px; top: 100%; width: 420px; max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 16px; box-shadow: 0 8px 24px rgba(0,0,0,.08); z-index: 5; }
-  #terms.show { display: block; }
+  #terms, #archive { display: none; position: absolute; right: 24px; top: 100%; width: 420px; max-height: 60vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 16px; box-shadow: 0 8px 24px rgba(0,0,0,.08); z-index: 5; }
+  #terms.show, #archive.show { display: block; }
+  .arch { cursor: pointer; } .arch:hover b, .arch.on b { color: var(--accent); }
   .term { padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 14px; } .term:last-child { border-bottom: 0; }
   .term b { font-family: var(--serif); font-weight: 500; font-size: 15px; } .term .avoid { color: var(--ink-3); font-size: 12px; }
   #levels { display: none; position: absolute; right: 24px; top: 100%; width: 400px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 16px; box-shadow: 0 8px 24px rgba(0,0,0,.08); z-index: 5; font-size: 13px; }
@@ -244,7 +245,7 @@
     footer { position: sticky; bottom: 0; z-index: 4; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px; }
 
     /* the fixed 420px width overflows a 390px screen */
-    #terms, #levels { left: 12px; right: 12px; width: auto; max-height: 50vh; }
+    #terms, #archive, #levels { left: 12px; right: 12px; width: auto; max-height: 50vh; }
 
     /* #visual-frame is height:100%, so the pane needs a resolved height */
     #visual { height: 78vh; }
@@ -288,6 +289,8 @@
   </div>
   <button id="terms-toggle" type="button">Terms</button>
   <div id="terms"></div>
+  <button id="archive-toggle" type="button">Archive</button>
+  <div id="archive"></div>
   <button id="visualize" type="button" hidden>Visualize</button>
   <span id="subagent-opt" hidden><input type="checkbox" id="use-subagent" checked><label for="use-subagent">Use subagent</label><span id="subagent-info" class="info" tabindex="0" role="img" aria-label="Using subagents frees up your main context for grilling. You can switch this off once you are done grilling to make the visualization build faster." data-tip="Using subagents frees up your main context for grilling. You can switch this off once you are done grilling to make the visualization build faster.">i</span></span>
   <span class="status"><span class="dot" id="agent-dot"></span><span id="agent-status">connecting…</span></span>
@@ -350,7 +353,11 @@ const CHECK = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="1
 const LAN_TOKEN = new URLSearchParams(location.search).get("t") || "";
 const withToken = (p) => LAN_TOKEN ? p + (p.includes("?") ? "&" : "?") + "t=" + encodeURIComponent(LAN_TOKEN) : p;
 
-let S = null, raw = null, selected = null, storeKey = null;
+// S is the session on screen. Normally that is LIVE, the session this server runs; while a session
+// from the archive is shown, S is that session, read-only, and LIVE keeps polling underneath.
+let S = null, LIVE = null, raw = null, selected = null, storeKey = null;
+let archive = null, liveLocal = null, sessionList = [];
+const supersedeSent = new Set();
 let lastOk = Date.now(), gone = false, confirmFinish = false, intentOpen = false;
 // GET /listener: has an agent shown a sign of life lately? null until known, and an unknown
 // listener counts as listening, so the page never warns on a guess.
@@ -358,7 +365,7 @@ let listener = null;
 let local = fresh();
 function fresh() { return { staged: {}, pending: [], drafts: {}, view: "questions", vfeedback: [], subagent: true }; }
 function load() { local = fresh(); try { const v = localStorage.getItem(storeKey); if (v) local = Object.assign(fresh(), JSON.parse(v)); } catch {} }
-function save() { try { localStorage.setItem(storeKey, JSON.stringify(local)); } catch {} }
+function save() { if (archive) return; try { localStorage.setItem(storeKey, JSON.stringify(local)); } catch {} }
 
 // ---- data helpers ----
 const qs = () => (S && Array.isArray(S.questions) ? S.questions : []);
@@ -390,7 +397,7 @@ function chipRow(o) {
     .map((a) => `<span class="chip ${RATING_CLASS[r[a.key]]}" title="${esc(a.name)}: ${esc(r[a.key])}">${esc(a.name)}</span>`).join("");
   return chips ? `<div class="chips">${chips}</div>` : "";
 }
-const locked = () => !!(S && S.finished);
+const locked = () => !!archive || !!(S && S.finished);
 const visual = () => (S && S.visual && typeof S.visual === "object" ? S.visual : null);
 const hasVisual = () => { const v = visual(); return !!v && (Number(v.version) || 0) >= 1; }; // version 0 = first draw still running, nothing to show
 const drawing = () => { const v = visual(); return v && v.drawing && typeof v.drawing === "object" ? v.drawing : null; };
@@ -416,7 +423,7 @@ async function poll() {
     if (gone) { gone = false; render(); }
     const was = unheard();
     listener = await fetch(withToken("/listener"), { cache: "no-store" }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-    if (text !== raw) { raw = text; S = JSON.parse(text); onState(); } else if (unheard() !== was) render(); else tick();
+    if (text !== raw) { raw = text; LIVE = JSON.parse(text); if (!archive) { S = LIVE; onState(); } } else if (unheard() !== was) render(); else tick();
   } catch {
     if (!gone && Date.now() - lastOk > GONE_AFTER_MS) { gone = true; render(); } else tick();
   }
@@ -434,6 +441,45 @@ function onState() {
   if (!selected || !byId(selected)) selected = (firstOpen() || {}).id || null;
   render();
 }
+
+// ---- archive ----
+const currentId = () => (sessionList.find((r) => r.current) || {}).id || (LIVE && LIVE.id) || "";
+const shownId = () => (archive ? archive.id : currentId());
+const supersededBy = (qid) => ((sessionList.find((r) => r.id === shownId()) || {}).supersededBy || []).filter((x) => x.questions.includes(qid)).map((x) => x.session);
+async function loadSessions() {
+  try { const r = await fetch(withToken("/sessions"), { cache: "no-store" }); if (r.ok) sessionList = await r.json(); } catch {}
+  render();
+}
+async function openArchive(id) {
+  $("archive").classList.remove("show");
+  if (id === currentId()) return closeArchive();
+  const r = await fetch(withToken("/sessions/" + encodeURIComponent(id) + "/state"), { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) return;
+  const state = await r.json();
+  if (!archive) liveLocal = local;
+  archive = { id }; S = state; local = fresh(); confirmFinish = false; selected = (firstOpen() || {}).id || null;
+  render();
+}
+function closeArchive() {
+  if (!archive) return;
+  archive = null; local = liveLocal || fresh(); S = LIVE; selected = null;
+  if (S) onState(); else render();
+}
+function renderArchive() {
+  const others = sessionList.filter((r) => !r.current).length;
+  $("archive-toggle").textContent = "Archive" + (others ? " · " + others : "");
+  $("archive").innerHTML = sessionList.length ? sessionList.map((r) => `<div class="term arch${r.id === shownId() ? " on" : ""}" data-s="${esc(r.id)}"><b>${esc(r.topic || r.id)}</b><div class="avoid">${esc(r.id)} · ${r.current ? "this session" : r.finished ? "finished" : "unfinished"} · ${esc(r.answered)} answered${r.open ? ", " + esc(r.open) + " open" : ""}${r.where === "private" ? " · private" : ""}${r.supersededBy ? " · reopened in " + r.supersededBy.map((x) => esc(x.session)).join(", ") : ""}</div></div>`).join("")
+    : `<div class="term" style="color:var(--ink-3)">No sessions yet.</div>`;
+  $("archive").querySelectorAll("[data-s]").forEach((el) => (el.onclick = () => openArchive(el.dataset.s)));
+}
+// Reopening a question of a finished session never changes that session: the agent starts a new
+// one that supersedes it. Sent at once, like Explore deeper, and to the live session's agent.
+async function supersede(qid) {
+  const from = shownId(); if (!from) return;
+  const j = await post([{ type: "supersede", from, q: qid }]);
+  if (j) { supersedeSent.add(from + ":" + qid); render(); }
+}
+const answerWords = (a) => (!a ? "none" : a.kind === "text" ? a.text : keyLabel(a) || "accepted the recommendation");
 
 // ---- staging ----
 const st = (id) => (local.staged[id] = local.staged[id] || {});
@@ -474,7 +520,7 @@ const isFinishing = () => pendingOfType("finish").length > 0;
 const allSettled = () => qs().length > 0 && !qs().some(isOpen);
 // No agent is listening: sends are still accepted, but only queue until one resumes. Not shown
 // while the agent works, since it is busy with a send then rather than waiting for the next.
-const unheard = () => !!S && !S.finished && !gone && !!listener && listener.listening === false && (S.agent || {}).status !== "working";
+const unheard = () => !!S && !archive && !S.finished && !gone && !!listener && listener.listening === false && (S.agent || {}).status !== "working";
 function stagedCount() {
   let n = local.vfeedback.length + typedNotes().length;
   for (const s of Object.values(local.staged)) n += (s.answer ? 1 : 0) + (s.defer ? 1 : 0) + (s.reopen ? 1 : 0) + (s.thread ? s.thread.length : 0);
@@ -563,7 +609,7 @@ async function explore(id) {
 }
 
 // ---- rendering ----
-function render() { withThreadScroll(() => withInputs(() => { document.body.classList.toggle("visualize", activeView() === "visualize"); renderBanner(); renderHeader(); renderNav(); renderMain(); renderVisual(); renderAside(); renderFooter(); })); }
+function render() { withThreadScroll(() => withInputs(() => { document.body.classList.toggle("visualize", activeView() === "visualize"); renderBanner(); renderHeader(); renderArchive(); renderNav(); renderMain(); renderVisual(); renderAside(); renderFooter(); })); }
 function tick() { renderStatus(); renderSend(); }
 function withInputs(fn) {
   const act = document.activeElement; const keep = act && act.tagName === "TEXTAREA" ? { id: act.id, s: act.selectionStart, e: act.selectionEnd } : null;
@@ -593,7 +639,17 @@ function withThreadScroll(fn) {
 }
 function renderBanner() {
   const b = $("banner");
-  if (S && S.finished) { b.className = "show done"; b.textContent = `Finished · the design doc was written to ${S.finished.doc || S.doc || "the doc path"}${S.finished.visual ? ", the visual to " + S.finished.visual : ""}${S.finished.at ? " at " + timeOf(S.finished.at) : ""}.`; }
+  if (archive && S) {
+    b.className = "show";
+    b.innerHTML = `Archive · ${esc(archive.id)} · read-only${S.finished ? "" : " · unfinished, resume it from the terminal"} · <a href="#" id="archive-back">Back to ${esc((LIVE && LIVE.topic) || "the current session")}</a>`;
+    $("archive-back").onclick = (e) => { e.preventDefault(); closeArchive(); };
+  }
+  else if (S && S.finished) {
+    const doc = S.finished.doc || S.doc;
+    b.className = "show done";
+    b.textContent = doc ? `Finished · the design doc was written to ${doc}${S.finished.visual ? ", the visual to " + S.finished.visual : ""}${S.finished.at ? " at " + timeOf(S.finished.at) : ""}.`
+      : `Finished${S.finished.at ? " at " + timeOf(S.finished.at) : ""} · every decision is in this session's log.md.`;
+  }
   else if (gone) { b.className = "show"; b.textContent = "Server gone. Resume the grill from the terminal; this tab reconnects by itself."; }
   else { b.className = ""; b.textContent = ""; }
 }
@@ -602,7 +658,7 @@ function renderHeader() {
   const intent = typeof S.intent === "string" ? S.intent.trim() : "";
   document.title = intent ? "grill · " + (S.topic || "") + " — " + intent.slice(0, 80) : "grill · " + (S.topic || "");
   $("topic").textContent = S.topic || "grill";
-  $("doc-path").textContent = S.doc || "";
+  $("doc-path").textContent = [archive ? archive.id : S.id, S.source && S.source.path ? "from " + S.source.path : "", S.doc].filter(Boolean).join(" · ");
   const intentEl = $("intent");
   if (intent) {
     intentEl.textContent = intent; intentEl.title = intent; intentEl.classList.add("show");
@@ -641,8 +697,9 @@ function renderVisual() {
     return;
   }
   wait.hidden = true; frame.hidden = false;
-  const src = withToken(`/visual?v=${encodeURIComponent(v.version)}`);
-  if (frame.dataset.v !== String(v.version)) { frame.dataset.v = String(v.version); frame.setAttribute("src", src); } // only a version bump reloads the iframe; a background redraw keeps the current one
+  const src = withToken(`${archive ? "/sessions/" + encodeURIComponent(archive.id) : ""}/visual?v=${encodeURIComponent(v.version)}`);
+  const shown = shownId() + ":" + v.version;
+  if (frame.dataset.v !== shown) { frame.dataset.v = shown; frame.setAttribute("src", src); } // only a version bump reloads the iframe; a background redraw keeps the current one
   const busy = isVisualizing(); const gate = sendState(false); const lk = locked();
   const regenTitle = gate.disabled ? (gate.why || "the agent is busy") : drawStuck() ? DRAW_STUCK_NOTE : "";
   strip.innerHTML = `<span class="kind">${v.kind === "diagram" ? "Diagram" : "Prototype"}</span>
@@ -657,6 +714,7 @@ function renderStatus() {
   if (gone) { dot.className = "dot gone"; txt.textContent = "server gone"; return; }
   if (!S) return;
   const a = S.agent || {};
+  if (archive) { dot.className = "dot gone"; txt.textContent = "archive · read-only"; document.querySelector("header").classList.remove("working"); return; }
   if (S.finished) { dot.className = "dot"; txt.textContent = "finished"; document.querySelector("header").classList.remove("working"); return; }
   const working = a.status === "working";
   document.querySelector("header").classList.toggle("working", working);
@@ -684,7 +742,7 @@ function renderNav() {
       const word = lv === "careful" || lv === "yours" ? `<span class="sword lvc-${lv}${q.status === "answered" ? " done" : ""}">${LEVEL_NAMES[lv]}</span>` : "";
       const mark = s ? `<span class="mark staged">staged</span>`
         : pendingActions(q.id).some((a) => a.type !== "explore") ? `<span class="mark pending"><span class="spin"></span>sent</span>`
-        : `<span class="mark ${esc(q.status)}">${q.status === "answered" ? CHECK + esc(keyLabel(q.answer) || "text") : esc(q.status)}</span>`;
+        : `<span class="mark ${esc(q.status)}">${q.status === "answered" ? CHECK + esc(keyLabel(q.answer) || (q.answer && q.answer.kind === "accept" ? "yes" : "text")) : esc(q.status)}</span>`;
       el.innerHTML = `<span class="id">${esc(q.id).toUpperCase()}</span><span class="t">${esc(q.title)}</span>${mark}${word}`;
       el.onclick = () => { selected = q.id; render(); };
       nav.appendChild(el);
@@ -702,12 +760,21 @@ function renderMain() {
   if (q.updated) crumb.push(`<span class="upd">recommendation updated</span>`);
   if (q.status === "deferred") crumb.push(`<span>deferred</span>`);
   if (q.status === "reopened") crumb.push(`<span>reopened</span>`);
+  const arch = (id) => `<a href="#" data-arch="${esc(id)}">${esc(id)}</a>`;
+  if (q.source) crumb.push(`<span>from ${esc(q.source)}</span>`);
+  if (q.adr) crumb.push(`<span>ADR ${esc(q.adr)}</span>`);
+  if (q.previous) crumb.push(`<span>supersedes ${esc(q.previous.q).toUpperCase()} of ${arch(q.previous.session)}</span>`);
+  for (const id of supersededBy(q.id)) crumb.push(`<span class="upd">reopened in ${arch(id)}</span>`);
   // Your call: the agent only has a lean, and the axes do not separate the options, so no chips.
   const lv = levelOf(q), yours = lv === "yours";
   const pill = lv ? `<div class="imp ${lv}"><b>${LEVEL_NAMES[lv]}</b>${q.levelReason ? `<span class="why-l">${esc(q.levelReason)}</span>` : ""}</div>` : "";
   const pend = pendingActions(q.id);
   const pendAnswer = pend.filter((a) => a.type === "answer").pop() || null;
-  const opts = (q.options || []).map((o) => {
+  // A recommendation in free text is one box to click, so "yes" costs one click in either shape.
+  const textRec = !(q.options || []).length && rec.text;
+  const accS = !!s.answer && s.answer.kind === "accept", accP = !s.answer && !!pendAnswer && pendAnswer.kind === "accept", accC = !s.answer && !pendAnswer && q.status === "answered" && !!q.answer && q.answer.kind === "accept";
+  const recBox = !textRec ? "" : `<li class="opt rec${accC ? " chosen" : ""}${accS ? " staged" : ""}${accP ? " pending" : ""}" data-accept="1"><span class="k">→</span><span><div class="tag">Recommended</div>${md(rec.text)}</span>${accP ? `<span class="check pending"><span class="spin"></span></span>` : `<span class="check">${CHECK}</span>`}</li>`;
+  const opts = recBox + (q.options || []).map((o) => {
     // A multi question shows one set at a time: the staged set, else the one in flight, else the recorded one.
     const shadow = isMulti(q) && (s.answer || pendAnswer);
     const isRec = recKeys(q).includes(o.k), chosen = !shadow && keysOf(q.answer).includes(o.k), staged = keysOf(s.answer).includes(o.k), pending = !staged && !(isMulti(q) && s.answer) && keysOf(pendAnswer).includes(o.k);
@@ -718,11 +785,15 @@ function renderMain() {
     ? `<li class="opt pending text-answer"><span class="k"></span><span><div class="tag">Your answer · sending</div>${md(pendAnswer.text)}</span><span class="check pending"><span class="spin"></span></span></li>` : "");
   const why = recKeys(q).length && yours ? `<p class="why lean"><b>Leaning ${esc(keyLabel(rec))}.</b> ${md(rec.why)}</p><p class="note-taste">This one is yours: the axes do not separate these options, so there are no ratings.</p>`
     : recKeys(q).length ? `<p class="why"><b>Why ${esc(keyLabel(rec))}.</b> ${md(rec.why)}</p>`
-    : rec.text ? `<p class="why"><b>Suggested.</b> ${md(rec.text)}${rec.why ? " — " + md(rec.why) : ""}</p>` : rec.why ? `<p class="why">${md(rec.why)}</p>` : "";
+    : rec.why ? `<p class="why">${textRec ? "<b>Why.</b> " : ""}${md(rec.why)}</p>` : "";
+  const previous = q.previous ? `<p class="why"><b>Previous answer.</b> ${md(answerWords(q.previous.answer))}${q.previous.answer && q.previous.answer.why ? " — " + md(q.previous.answer.why) : ""}</p>` : "";
+  const answerWhy = q.status === "answered" && q.answer && q.answer.why ? `<p class="why"><b>Your reason.</b> ${md(q.answer.why)}</p>` : "";
+  const reopenNew = !(S.finished && q.status === "answered" && shownId()) ? ""
+    : `<div class="links">${supersedeSent.has(shownId() + ":" + q.id) ? `<span>Sent · the agent starts a new session for this question and prints its address in the terminal</span>` : `<a href="#" id="supersede" title="This session stays as it is; a new one supersedes this answer">Reopen in a new session</a>`}</div>`;
   let stagedLine = "";
   if (s.defer) stagedLine = "Staged: defer this question";
   else if (s.reopen) stagedLine = "Staged: reopen this question";
-  else if (s.answer) stagedLine = s.answer.kind === "accept" ? `Staged: accept ${esc(keyLabel(s.answer))}` : keysOf(s.answer).length > 1 ? `Staged: options ${esc(keyLabel(s.answer))}` : keysOf(s.answer).length ? `Staged: option ${esc(keyLabel(s.answer))}` : `Staged text: “${esc(s.answer.text)}”`;
+  else if (s.answer) stagedLine = s.answer.kind === "accept" ? `Staged: accept ${esc(keyLabel(s.answer) || "the recommendation")}` : keysOf(s.answer).length > 1 ? `Staged: options ${esc(keyLabel(s.answer))}` : keysOf(s.answer).length ? `Staged: option ${esc(keyLabel(s.answer))}` : `Staged text: “${esc(s.answer.text)}”`;
   if (stagedLine) stagedLine = `<div class="staged-line">${stagedLine}<a href="#" id="clear-staged">clear</a></div>`;
   const pendBits = pend.filter((a) => a.type === "defer" || a.type === "reopen").map((a) => a.type);
   if (pendBits.length) stagedLine += `<div class="pending-line"><span class="spin"></span>Sent: ${pendBits.join(", ")} this question · waiting for the agent</div>`;
@@ -744,11 +815,13 @@ function renderMain() {
       <p class="body">${md(q.body)}</p>
       ${opts && isMulti(q) ? `<p class="multi-hint">Pick one or more</p>` : ""}
       ${opts ? `<ul class="opts">${opts}</ul>` : ""}
-      ${why}${stagedLine}${controls}
+      ${why}${previous}${answerWhy}${stagedLine}${controls}${reopenNew}
     </article>`;
   main.querySelectorAll("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); if (byId(a.dataset.go)) { selected = a.dataset.go; render(); } }));
+  main.querySelectorAll("[data-arch]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); openArchive(a.dataset.arch); }));
+  const su = $("supersede"); if (su) su.onclick = (e) => { e.preventDefault(); supersede(q.id); };
   if (lk) return;
-  main.querySelectorAll(".opt:not(.text-answer)").forEach((o) => (o.onclick = (e) => { if (e.target.closest("a")) return; if (isMulti(q)) toggleOption(q, o.dataset.opt); else stageAnswer(q.id, { kind: o.dataset.opt === rec.option ? "accept" : "option", option: o.dataset.opt }); }));
+  main.querySelectorAll(".opt:not(.text-answer)").forEach((o) => (o.onclick = (e) => { if (e.target.closest("a")) return; if (o.dataset.accept) return stageAnswer(q.id, { kind: "accept" }); if (isMulti(q)) toggleOption(q, o.dataset.opt); else stageAnswer(q.id, { kind: o.dataset.opt === rec.option ? "accept" : "option", option: o.dataset.opt }); }));
   const ar = $("accept-rec"); if (ar) ar.onclick = (e) => { e.preventDefault(); stageKeys(q, recKeys(q)); };
   const ex = $("explore"); if (ex) ex.onclick = () => explore(q.id);
   $("stage-text").onclick = () => { const t = $("free").value.trim(); if (t) { (local.drafts[q.id] = local.drafts[q.id] || {}).free = ""; stageAnswer(q.id, { kind: "text", text: t }); } };
@@ -805,7 +878,7 @@ function renderFooter() {
   const parts = Object.entries(local.staged).map(([id, s]) => {
     const bits = [];
     if (s.reopen) bits.push("reopen"); if (s.defer) bits.push("defer");
-    if (s.answer) bits.push(keysOf(s.answer).length ? "→ " + keyLabel(s.answer) : "→ text");
+    if (s.answer) bits.push(keysOf(s.answer).length ? "→ " + keyLabel(s.answer) : s.answer.kind === "accept" ? "→ yes" : "→ text");
     if (s.thread && s.thread.length) bits.push(`+${s.thread.length} msg`);
     return `${esc(id).toUpperCase()} ${bits.join(" ")}`;
   });
@@ -816,15 +889,15 @@ function renderFooter() {
     : `<span class="sent"><span class="spin"></span>Sent #${lp.seq} · waiting for the agent</span>`;
   const loose = typedAnswers().map((id) => esc(id).toUpperCase());
   const note = loose.length ? ` <span class="warn" id="unstaged-note">${loose.length > 1 ? "Typed answers on " + loose.join(", ") + " are" : "Typed answer on " + loose[0] + " is"} not staged and will not be sent; press Stage text to include ${loose.length > 1 ? "them" : "it"}.</span>` : "";
-  list.innerHTML = locked() ? "This grill is finished." : (n ? `<b>${n} staged</b> · ${parts.join(" · ")}${sent ? " · " + sent : ""}` : sent || "Nothing staged. Pick an option or write in the discussion.") + note;
+  list.innerHTML = archive ? "Archive · read-only." : locked() ? "This grill is finished." : (n ? `<b>${n} staged</b> · ${parts.join(" · ")}${sent ? " · " + sent : ""}` : sent || "Nothing staged. Pick an option or write in the discussion.") + note;
   const fa = $("finish-area");
   if (locked()) fa.innerHTML = "";
   else if (isFinishing()) fa.innerHTML = `<button id="finish" type="button" disabled><span class="spin"></span>Finishing…</button>`;
-  else if (confirmFinish) fa.innerHTML = `<span class="confirm">Finish this grill? Everything staged goes with it; the agent writes the design doc and stops. <button id="finish-yes" class="ready" type="button">Finish grill</button><button id="finish-no" type="button">Cancel</button></span>`;
+  else if (confirmFinish) fa.innerHTML = `<span class="confirm">Finish this grill? Everything staged goes with it; the session is locked and stays readable in the archive. <button id="finish-yes" class="ready" type="button">Finish grill</button><button id="finish-no" type="button">Cancel</button></span>`;
   else {
     const a = (S && S.agent) || {}; const gate = sendState(false);
     const ready = allSettled() && a.status !== "working" && !lp && !gone;
-    fa.innerHTML = `<button id="finish" type="button" class="${ready ? "ready" : ""}"${gate.disabled ? " disabled" : ""}${ready ? ` title="Every question is settled. Finish writes the design doc."` : gate.disabled && gate.why ? ` title="${esc(gate.why)}"` : ""}>Finish grill</button>`;
+    fa.innerHTML = `<button id="finish" type="button" class="${ready ? "ready" : ""}"${gate.disabled ? " disabled" : ""}${ready ? ` title="Every question is settled. Finish confirms it and locks the session."` : gate.disabled && gate.why ? ` title="${esc(gate.why)}"` : ""}>Finish grill</button>`;
   }
   const f = $("finish"); if (f && !f.disabled) f.onclick = () => { confirmFinish = true; render(); };
   const fy = $("finish-yes"); if (fy) fy.onclick = finishNow;
@@ -841,8 +914,11 @@ $("send").onclick = send;
 $("intent").onclick = () => { if ($("intent").classList.contains("show")) { intentOpen = !intentOpen; render(); } };
 $("use-subagent").onchange = (e) => { local.subagent = e.target.checked; commit(); };
 $("visualize").onclick = () => { if (hasVisual()) { local.view = activeView() === "visualize" ? "questions" : "visualize"; commit(); } else visualize(); };
-$("terms-toggle").onclick = () => { $("levels").classList.remove("show"); $("terms").classList.toggle("show"); };
-$("levels-toggle").onclick = () => { $("terms").classList.remove("show"); $("levels").classList.toggle("show"); };
+const PANELS = ["terms", "levels", "archive"];
+const togglePanel = (id) => { for (const p of PANELS) if (p !== id) $(p).classList.remove("show"); return $(id).classList.toggle("show"); };
+$("terms-toggle").onclick = () => togglePanel("terms");
+$("levels-toggle").onclick = () => togglePanel("levels");
+$("archive-toggle").onclick = () => { if (togglePanel("archive")) loadSessions(); };
 // ---- theme: data-theme forces light/dark; "system" follows the OS via light-dark() ----
 const THEMES = ["system", "light", "dark"];
 let theme = document.documentElement.dataset.theme || "system";
@@ -859,8 +935,7 @@ $("theme-toggle").onclick = () => {
 };
 applyTheme();
 document.addEventListener("click", (e) => {
-  if (!e.target.closest("#terms") && !e.target.closest("#terms-toggle")) $("terms").classList.remove("show");
-  if (!e.target.closest("#levels") && !e.target.closest("#levels-toggle")) $("levels").classList.remove("show");
+  for (const p of PANELS) if (!e.target.closest("#" + p) && !e.target.closest("#" + p + "-toggle")) $(p).classList.remove("show");
 });
 document.addEventListener("keydown", (e) => {
   if (!((e.metaKey || e.ctrlKey) && e.key === "Enter")) return;
@@ -877,6 +952,7 @@ document.addEventListener("keydown", (e) => {
   send();
 });
 poll();
+loadSessions();
 </script>
 </body>
 </html>

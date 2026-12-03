@@ -1,8 +1,8 @@
-// Unit tests for markdown.mjs (issue #9: Support markdown).
+// Unit tests for src/markdown.ts (issue #9: Support markdown).
 // Seam: pure md(text) -> safe HTML. No DOM, no server.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { md } from "../markdown.mjs";
+import { md } from "../src/markdown.ts";
 
 test("backticks render as code and HTML is escaped", () => {
   assert.equal(md("Use `code` here"), "Use <code>code</code> here");
