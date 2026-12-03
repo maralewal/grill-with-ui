@@ -95,7 +95,8 @@ A patch carries only what changed and is the only way to write `state.json`. Rea
    - `answer`: record `"answer": { "kind", "option" | "text", "why" }` and `"status": "answered"`.
      `kind: "accept"` is "yes" to your recommendation, `"option"` picks a letter, `"text"` is
      the user's own words. `why` is the user's reason in their words, from the answer or the
-     question's thread; `"accepted the recommendation"` when they gave none. A text answer
+     question's thread. With no reason given, an accept gets `"accepted the recommendation"`
+     and any other answer gets no `why`. A text answer
      that leaves the decision open is recorded as given, and its follow-up question goes into
      the next round.
    - `thread`: a question about the question. Append the user's message
